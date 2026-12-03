@@ -1,18 +1,12 @@
 # Source Repository
-$sourcePath = "\\Server\path-to-file\"
+$sourcePath = "S:\Nick's Stuff\Automation\Software Repo"
 
 try {
     $source = Get-Item -LiteralPath $sourcePath -ErrorAction Stop
-
-    if ($source -isnot [System.IO.DirectoryInfo]) {
-        throw "Source path must be a folder."
-    }
+    if ($source -isnot [System.IO.DirectoryInfo]) { throw "Source path must be a folder." }
 
     $desktopPath = [Environment]::GetFolderPath("DesktopDirectory")
-
-    if (-not (Test-Path -LiteralPath $desktopPath)) {
-        throw "Desktop not found."
-    }
+    if (-not (Test-Path -LiteralPath $desktopPath)) { throw "Desktop not found." }
 }
 catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
@@ -24,81 +18,62 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+$appTitle = "Denver Clerk & Recorder Software Menu"
+
 # Form
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Denver Clerk & Recorder Software Menu"
+$form.Text = $appTitle
 $form.Size = New-Object System.Drawing.Size(700,550)
-$form.MinimumSize = New-Object System.Drawing.Size(500,400)
+$form.MinimumSize = New-Object System.Drawing.Size(600,400)
 $form.StartPosition = "CenterScreen"
 
-# TreeView
+# TreeView (with checkboxes)
 $treeView = New-Object System.Windows.Forms.TreeView
 $treeView.Location = New-Object System.Drawing.Point(10,10)
 $treeView.Size = New-Object System.Drawing.Size(660,400)
 $treeView.HideSelection = $false
+$treeView.CheckBoxes = $true
 $treeView.Anchor = 'Top,Bottom,Left,Right'
 $form.Controls.Add($treeView)
 
-# Selected Path Label
+# Status Label
 $pathLabel = New-Object System.Windows.Forms.Label
 $pathLabel.Location = New-Object System.Drawing.Point(10,420)
 $pathLabel.Size = New-Object System.Drawing.Size(660,20)
-$pathLabel.Text = "Selected:"
+$pathLabel.Text = "Checked: 0"
 $pathLabel.AutoEllipsis = $true
 $pathLabel.Anchor = 'Bottom,Left,Right'
 $form.Controls.Add($pathLabel)
 
-# Copy Button
-$copyButton = New-Object System.Windows.Forms.Button
-$copyButton.Text = "Copy To Desktop"
-$copyButton.Location = New-Object System.Drawing.Point(10,450)
-$copyButton.Size = New-Object System.Drawing.Size(150,35)
-$copyButton.Anchor = 'Bottom,Left'
-$form.Controls.Add($copyButton)
+function New-Button($text, $x, $width, $anchor) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.Location = New-Object System.Drawing.Point($x,450)
+    $b.Size = New-Object System.Drawing.Size($width,35)
+    $b.Anchor = $anchor
+    $form.Controls.Add($b)
+    return $b
+}
 
-# Expand Button
-$expandButton = New-Object System.Windows.Forms.Button
-$expandButton.Text = "Expand All"
-$expandButton.Location = New-Object System.Drawing.Point(170,450)
-$expandButton.Size = New-Object System.Drawing.Size(120,35)
-$expandButton.Anchor = 'Bottom,Left'
-$form.Controls.Add($expandButton)
-
-# Collapse Button
-$collapseButton = New-Object System.Windows.Forms.Button
-$collapseButton.Text = "Collapse All"
-$collapseButton.Location = New-Object System.Drawing.Point(300,450)
-$collapseButton.Size = New-Object System.Drawing.Size(120,35)
-$collapseButton.Anchor = 'Bottom,Left'
-$form.Controls.Add($collapseButton)
-
-# Exit Button
-$exitButton = New-Object System.Windows.Forms.Button
-$exitButton.Text = "Exit"
-$exitButton.Location = New-Object System.Drawing.Point(550,450)
-$exitButton.Size = New-Object System.Drawing.Size(120,35)
-$exitButton.Anchor = 'Bottom,Right'
-$form.Controls.Add($exitButton)
+$installButton  = New-Button "Install Checked" 10  130 'Bottom,Left'
+$clearButton    = New-Button "Clear Checks"    150 100 'Bottom,Left'
+$expandButton   = New-Button "Expand All"      260 100 'Bottom,Left'
+$collapseButton = New-Button "Collapse All"    370 100 'Bottom,Left'
+$exitButton     = New-Button "Exit"            570 100 'Bottom,Right'
 $form.CancelButton = $exitButton
 
 # Load one folder level at a time
 function Add-ChildNodes {
     param([System.Windows.Forms.TreeNode]$ParentNode)
-
     $ParentNode.Nodes.Clear()
-
     try {
         Get-ChildItem -LiteralPath $ParentNode.Tag -Force -ErrorAction Stop |
             Sort-Object @{Expression='PSIsContainer';Descending=$true}, Name |
             ForEach-Object {
                 $node = New-Object System.Windows.Forms.TreeNode($_.Name)
                 $node.Tag = $_.FullName
-
-                if ($_.PSIsContainer) {
-                    # Placeholder so the expand (+) arrow shows
-                    [void]$node.Nodes.Add("Loading...")
-                }
-
+                $node.Checked = $ParentNode.Checked   # inherit parent's check
+                if ($_.PSIsContainer) { [void]$node.Nodes.Add("Loading...") }
                 [void]$ParentNode.Nodes.Add($node)
             }
     }
@@ -107,7 +82,7 @@ function Add-ChildNodes {
     }
 }
 
-# Expand only folders that are already loaded (avoids crawling the whole share)
+# Expand only already-loaded folders
 function Expand-Loaded {
     param($Nodes)
     foreach ($n in $Nodes) {
@@ -119,7 +94,29 @@ function Expand-Loaded {
     }
 }
 
-# Lazy-load folder contents when expanded
+# Top-most checked nodes (skips children of a checked folder to avoid double copies)
+function Get-CheckedNodes {
+    param($Nodes)
+    foreach ($n in $Nodes) {
+        if ($n.Checked -and $n.Tag) { $n }
+        elseif ($n.Nodes.Count -gt 0) { Get-CheckedNodes -Nodes $n.Nodes }
+    }
+}
+
+function Set-ChildChecks {
+    param($Nodes, [bool]$State)
+    foreach ($n in $Nodes) {
+        $n.Checked = $State
+        if ($n.Nodes.Count -gt 0) { Set-ChildChecks -Nodes $n.Nodes -State $State }
+    }
+}
+
+function Update-CheckCount {
+    $count = @(Get-CheckedNodes -Nodes $treeView.Nodes).Count
+    $pathLabel.Text = "Checked: $count"
+}
+
+# Lazy-load on expand
 $treeView.Add_BeforeExpand({
     param($s, $e)
     if ($e.Node.Nodes.Count -eq 1 -and $e.Node.Nodes[0].Text -eq "Loading...") {
@@ -131,6 +128,26 @@ $treeView.Add_BeforeExpand({
     }
 })
 
+# Check handling
+$treeView.Add_AfterCheck({
+    param($s, $e)
+    if ($e.Action -eq [System.Windows.Forms.TreeViewAction]::Unknown) { return }  # ignore code-driven changes
+
+    # Placeholder / access-denied nodes can't be checked
+    if (-not $e.Node.Tag) { $e.Node.Checked = $false; return }
+
+    $treeView.BeginUpdate()
+    Set-ChildChecks -Nodes $e.Node.Nodes -State $e.Node.Checked
+    $treeView.EndUpdate()
+    Update-CheckCount
+})
+
+# Show full path of the highlighted item
+$treeView.Add_AfterSelect({
+    $p = $treeView.SelectedNode.Tag
+    if ($p) { $pathLabel.Text = "Selected: $p   |   Checked: $(@(Get-CheckedNodes -Nodes $treeView.Nodes).Count)" }
+})
+
 # Root Node
 $rootNode = New-Object System.Windows.Forms.TreeNode($source.Name)
 $rootNode.Tag = $source.FullName
@@ -138,21 +155,7 @@ $rootNode.Tag = $source.FullName
 Add-ChildNodes -ParentNode $rootNode
 $rootNode.Expand()
 
-# Selection Event (ignores placeholder nodes)
-$treeView.Add_AfterSelect({
-    $p = $treeView.SelectedNode.Tag
-    $pathLabel.Text = if ($p) { "Selected: $p" } else { "Selected:" }
-})
-
-# Double-click a file to copy it
-$treeView.Add_NodeMouseDoubleClick({
-    param($s, $e)
-    if ($e.Node.Tag -and -not (Test-Path -LiteralPath $e.Node.Tag -PathType Container)) {
-        $copyButton.PerformClick()
-    }
-})
-
-# Expand
+# Buttons
 $expandButton.Add_Click({
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     $treeView.BeginUpdate()
@@ -161,76 +164,94 @@ $expandButton.Add_Click({
     $form.Cursor = [System.Windows.Forms.Cursors]::Default
 })
 
-# Collapse
 $collapseButton.Add_Click({
     $treeView.CollapseAll()
     $rootNode.Expand()
 })
 
-# Exit
-$exitButton.Add_Click({
-    $form.Close()
+$clearButton.Add_Click({
+    $treeView.BeginUpdate()
+    Set-ChildChecks -Nodes $treeView.Nodes -State $false
+    $treeView.EndUpdate()
+    Update-CheckCount
 })
 
-# Copy Function
-$copyButton.Add_Click({
+$exitButton.Add_Click({ $form.Close() })
 
-    if (-not $treeView.SelectedNode -or -not $treeView.SelectedNode.Tag) {
-        [System.Windows.Forms.MessageBox]::Show("Please select a file or folder.")
+# Install Checked
+$installButton.Add_Click({
+    $checked = @(Get-CheckedNodes -Nodes $treeView.Nodes)
+    if ($checked.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show("Please check at least one app.")
         return
     }
 
-    try {
-        $sourceItem = Get-Item -LiteralPath $treeView.SelectedNode.Tag -ErrorAction Stop
-    }
-    catch {
-        [System.Windows.Forms.MessageBox]::Show("Error:`n`n$($_.Exception.Message)")
-        return
-    }
+    $copied = @(); $skipped = @(); $failed = @(); $installers = @()
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
 
-    $destination = Join-Path $desktopPath $sourceItem.Name
+    $i = 0
+    foreach ($node in $checked) {
+        $i++
+        try {
+            $item = Get-Item -LiteralPath $node.Tag -ErrorAction Stop
+            $destination = Join-Path $desktopPath $item.Name
 
-    if (Test-Path -LiteralPath $destination) {
-        [System.Windows.Forms.MessageBox]::Show("Already exists on Desktop.`n`n$destination")
-        return
-    }
+            $form.Text = "Copying $i of $($checked.Count): $($item.Name)..."
+            $form.Refresh()
 
-    try {
-        $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
-        $form.Text = "Copying $($sourceItem.Name)..."
-        $form.Refresh()
+            if (Test-Path -LiteralPath $destination) {
+                $skipped += $item.Name
+            }
+            else {
+                Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -ErrorAction Stop
+                $copied += $item.Name
+            }
 
-        Copy-Item `
-            -LiteralPath $sourceItem.FullName `
-            -Destination $destination `
-            -Recurse `
-            -ErrorAction Stop
-
-        $form.Cursor = [System.Windows.Forms.Cursors]::Default
-        $form.Text = "Denver Clerk & Recorder Software Menu"
-
-        # Offer to launch installers
-        if (-not $sourceItem.PSIsContainer -and $sourceItem.Extension -match '^\.(exe|msi|bat)$') {
-            $ans = [System.Windows.Forms.MessageBox]::Show(
-                "Copied Successfully:`n`n$destination`n`nRun $($sourceItem.Name) now?",
-                "Launch", 'YesNo', 'Question')
-
-            if ($ans -eq 'Yes') {
-                switch ($sourceItem.Extension.ToLower()) {
-                    ".exe" { Start-Process -FilePath $destination -WorkingDirectory $desktopPath }
-                    ".msi" { Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$destination`"" }
-                    ".bat" { Start-Process -FilePath $env:ComSpec -ArgumentList "/c `"$destination`"" }
-                }
+            if (-not $item.PSIsContainer -and $item.Extension -match '^\.(exe|msi|bat)$') {
+                $installers += [pscustomobject]@{ Name = $item.Name; Path = $destination; Ext = $item.Extension.ToLower() }
             }
         }
-        else {
-            [System.Windows.Forms.MessageBox]::Show("Copied Successfully:`n`n$destination")
+        catch {
+            $failed += "$($node.Text): $($_.Exception.Message)"
         }
     }
-    catch {
-        $form.Cursor = [System.Windows.Forms.Cursors]::Default
-        $form.Text = "Denver Clerk & Recorder Software Menu"
-        [System.Windows.Forms.MessageBox]::Show("Error:`n`n$($_.Exception.Message)")
+
+    $form.Cursor = [System.Windows.Forms.Cursors]::Default
+    $form.Text = $appTitle
+
+    # Summary
+    $msg = ""
+    if ($copied)  { $msg += "Copied:`n  " + ($copied -join "`n  ") + "`n`n" }
+    if ($skipped) { $msg += "Already on Desktop (skipped):`n  " + ($skipped -join "`n  ") + "`n`n" }
+    if ($failed)  { $msg += "Failed:`n  " + ($failed -join "`n  ") + "`n`n" }
+
+    if ($installers.Count -gt 0) {
+        $msg += "Run these installers now (one at a time)?`n  " + (($installers | ForEach-Object Name) -join "`n  ")
+        $ans = [System.Windows.Forms.MessageBox]::Show($msg, "Install", 'YesNo', 'Question')
+
+        if ($ans -eq 'Yes') {
+            $n = 0
+            foreach ($inst in $installers) {
+                $n++
+                $form.Text = "Installing $n of $($installers.Count): $($inst.Name)..."
+                $form.Refresh()
+                try {
+                    switch ($inst.Ext) {
+                        ".exe" { Start-Process -FilePath $inst.Path -WorkingDirectory $desktopPath -Wait }
+                        ".msi" { Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$($inst.Path)`"" -Wait }
+                        ".bat" { Start-Process -FilePath $env:ComSpec -ArgumentList "/c `"$($inst.Path)`"" -Wait }
+                    }
+                }
+                catch {
+                    [System.Windows.Forms.MessageBox]::Show("Failed to start $($inst.Name):`n`n$($_.Exception.Message)")
+                }
+            }
+            $form.Text = $appTitle
+            [System.Windows.Forms.MessageBox]::Show("All selected installers have finished.")
+        }
+    }
+    else {
+        [System.Windows.Forms.MessageBox]::Show($msg.Trim(), "Done")
     }
 })
 
