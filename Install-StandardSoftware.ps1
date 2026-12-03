@@ -1,5 +1,5 @@
 # Source Repository
-$sourcePath = "S:\Nick's Stuff\Automation\Software Repo"
+$sourcePath = "\\Server\path-to-file\"
 
 try {
     $source = Get-Item -LiteralPath $sourcePath -ErrorAction Stop
